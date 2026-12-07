@@ -206,7 +206,7 @@ export function QuizSection({ completedLessons, onQuizCompleted }: QuizSectionPr
     setGenSuccessNote(null);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 28_000);
 
     try {
       const response = await postJsonWithRetry<{
@@ -218,7 +218,8 @@ export function QuizSection({ completedLessons, onQuizCompleted }: QuizSectionPr
       }>(
         '/api/quiz/generate',
         { topic: clean, difficulty },
-        { signal: controller.signal, maxRetries: 1, retryDelayMs: 900 }
+        // Server handles multi-model fallback + fast retry within its 20s budget
+        { signal: controller.signal, maxRetries: 0 }
       );
       const data = response.data;
       if (!response.ok || !data || !Array.isArray(data.questions) || data.questions.length === 0) {
@@ -306,8 +307,8 @@ export function QuizSection({ completedLessons, onQuizCompleted }: QuizSectionPr
               Prove Mastery Across Every Difficulty Level
             </h2>
             <p className="text-sm text-[#394D73] max-w-3xl">
-              Take our 4 curated core quizzes or generate fresh AI challenges calibrated to{' '}
-              <strong>Foundation</strong>, <strong>Intermediate</strong>, or{' '}
+              Take our {QUIZ_MODULES.length} curated core quizzes or generate fresh AI challenges
+              calibrated to <strong>Foundation</strong>, <strong>Intermediate</strong>, or{' '}
               <strong>Advanced</strong> depth on any CS topic. Each unique level counts independently
               toward <strong>Quiz Champion</strong>.
             </p>
@@ -417,17 +418,33 @@ export function QuizSection({ completedLessons, onQuizCompleted }: QuizSectionPr
           {genError && (
             <div
               role="alert"
-              className="rounded-xl text-xs font-mono text-[#991B1B] bg-[#FEE2E2] border border-[#F87171] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              data-testid="quiz-gen-error"
+              className="rounded-xl text-xs font-mono text-[#991B1B] bg-[#FEE2E2] border border-[#F87171] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
             >
-              <span>{genError}</span>
-              <button
-                type="button"
-                disabled={generating}
-                onClick={() => void generateQuizFor(customTopic, customDifficulty)}
-                className="px-3 py-1 rounded-lg bg-[#991B1B] text-white font-mono text-[11px] font-semibold uppercase cursor-pointer hover:bg-[#7F1D1D]"
-              >
-                Retry
-              </button>
+              <div className="space-y-1 flex-1 min-w-[200px]">
+                <p className="leading-relaxed">{genError}</p>
+                <p className="text-[11px] text-[#7F1D1D]">
+                  All {QUIZ_MODULES.length} curated core quizzes below (2 per level) remain 100%
+                  available anytime across Foundation, Intermediate, and Advanced levels.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => void generateQuizFor(customTopic, customDifficulty)}
+                  className="px-3 py-1 rounded-lg bg-[#991B1B] text-white font-mono text-[11px] font-semibold uppercase cursor-pointer hover:bg-[#7F1D1D]"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGenError(null)}
+                  className="px-2.5 py-1 rounded-lg border border-[#F87171] text-[#991B1B] font-mono text-[11px] uppercase cursor-pointer hover:bg-[#FECACA]"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           )}
 

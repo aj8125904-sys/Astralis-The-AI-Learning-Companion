@@ -334,6 +334,107 @@ export const QUIZ_MODULES: readonly QuizModule[] = [
       },
     ],
   },
+  {
+    id: 'quiz-sorting-two-pointers',
+    topicKey: 'divide-conquer',
+    topicLabel: 'Sorting & Two Pointers',
+    title: 'Merge Sort, Quick Sort & Two Pointers',
+    difficulty: 'Intermediate',
+    estimatedMinutes: 4,
+    questions: [
+      {
+        id: 'st-1',
+        question: 'What is the worst-case time complexity of Quick Sort when choosing an already-sorted endpoint as pivot?',
+        options: ['O(n)', 'O(n log n)', 'O(n^2)', 'O(log n)'],
+        correctIndex: 2,
+        explanation: 'Unbalanced partitions of sizes 0 and n-1 create n levels of linear partitioning, degrading Quick Sort to O(n^2).',
+      },
+      {
+        id: 'st-2',
+        question: 'Why is Merge Sort preferred over Quick Sort when stability is required?',
+        options: [
+          'Merge Sort preserves the relative order of equal elements during merging',
+          'Merge Sort uses O(1) extra memory on arrays',
+          'Quick Sort cannot sort negative integers',
+          'Merge Sort runs in O(n) time on all inputs',
+        ],
+        correctIndex: 0,
+        explanation: 'Taking the left-half element first on ties guarantees equal keys retain their original ordering.',
+      },
+      {
+        id: 'st-3',
+        question: 'On a sorted array, how do converging Two Pointers find a pair summing to target S in O(n)?',
+        options: [
+          'Check every nested pair (i, j)',
+          'Start left = 0, right = n-1; move left++ if sum < S, or right-- if sum > S',
+          'Always move both pointers inward on every iteration',
+          'Sort the array again after every comparison',
+        ],
+        correctIndex: 1,
+        explanation: 'Sorted order guarantees increasing left increases the sum and decreasing right lowers it, scanning each index at most once.',
+      },
+      {
+        id: 'st-4',
+        question: 'What auxiliary space does standard top-down Merge Sort require for sorting an array of size n?',
+        options: ['O(1)', 'O(log n)', 'O(n)', 'O(n^2)'],
+        correctIndex: 2,
+        explanation: 'Merging two sorted subarrays requires a temporary buffer proportional to n elements.',
+      },
+    ],
+  },
+  {
+    id: 'quiz-trees-rotated-bounds',
+    topicKey: 'trees-graphs',
+    topicLabel: 'Trees & Edge Bounds',
+    title: 'Rotated Arrays, Bounds & Balanced Trees',
+    difficulty: 'Advanced',
+    estimatedMinutes: 5,
+    questions: [
+      {
+        id: 'tr-1',
+        question: 'In a rotated sorted array with distinct elements, what invariant holds at every Binary Search midpoint?',
+        options: [
+          'Both halves are completely unsorted',
+          'At least one half ([low..mid] or [mid..high]) is strictly sorted',
+          'The minimum element is always at index 0',
+          'The pivot must always equal mid',
+        ],
+        correctIndex: 1,
+        explanation: 'Comparing Array[low] <= Array[mid] identifies which half is sorted so you can check if target lies inside its range in O(1).',
+      },
+      {
+        id: 'tr-2',
+        question: 'In standard lower_bound(target), what condition updates high = mid instead of high = mid - 1?',
+        options: [
+          'Using half-open range [low, high) where Array[mid] >= target keeps mid as a valid insertion candidate',
+          'Whenever Array[mid] < target',
+          'Only when target is negative',
+          'When searching an unsorted array',
+        ],
+        correctIndex: 0,
+        explanation: 'In a half-open [low, high) search, keeping mid when Array[mid] >= target converges low == high at the first index >= target.',
+      },
+      {
+        id: 'tr-3',
+        question: 'Why does an unbalanced Binary Search Tree degrade from O(log n) to O(n) lookup time?',
+        options: [
+          'Inserting sorted keys without rotations forms a skewed linked-list chain of height n',
+          'BST nodes cannot store duplicate integers',
+          'Recursion automatically stops at depth 10',
+          'Tree pointers require quadratic memory',
+        ],
+        correctIndex: 0,
+        explanation: 'Self-balancing trees (AVL / Red-Black) apply rotations to maintain O(log n) height even on sorted insertions.',
+      },
+      {
+        id: 'tr-4',
+        question: 'Which traversal visits nodes of a Binary Search Tree in non-decreasing sorted order?',
+        options: ['Pre-order (Root, Left, Right)', 'In-order (Left, Root, Right)', 'Post-order (Left, Right, Root)', 'Breadth-First Level Order'],
+        correctIndex: 1,
+        explanation: 'In-order traversal visits all smaller keys in the left subtree, then the root, then all larger keys in the right subtree.',
+      },
+    ],
+  },
 ];
 
 export interface StructuredPathNode {

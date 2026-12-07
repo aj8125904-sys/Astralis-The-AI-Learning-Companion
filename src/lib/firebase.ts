@@ -158,6 +158,19 @@ export async function signOutGoogle(): Promise<void> {
   }
 }
 
+/**
+ * Silently refreshes the active Firebase Auth ID token so multi-hour/lifetime sessions
+ * and delayed verified registrations stay seamlessly authorized after idle or sleep.
+ */
+export async function refreshFirebaseAuthToken(forceRefresh = false): Promise<string | null> {
+  if (!auth.currentUser) return null;
+  try {
+    return await auth.currentUser.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
 export { onAuthStateChanged };
 
 function sanitizeId(raw: string): string {
@@ -418,14 +431,17 @@ export async function syncAddCloudTutorMessage(
 
 /**
  * Real-time Firestore profile subscription strictly locked to the signed-in owner's UID
- * and verified (name + email) identityKey. Ignores local pending writes to prevent echo loops.
+ * and verified identity (matching identityKey or normalized Google email).
+ * Ignores local pending writes to prevent echo loops and reports disconnects for auto-heal.
  */
 export function subscribeCloudLearnerProfile(
   uid: string,
   identity: LearnerIdentity,
-  onProfileUpdate: (remote: Partial<LearnerProgressData>) => void
+  onProfileUpdate: (remote: Partial<LearnerProgressData>) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   const expectedKey = computeIdentityKey(identity.displayName, identity.email);
+  const expectedEmail = normalizeEmail(identity.email);
   const docRef = doc(db, 'users', uid);
 
   return onSnapshot(
@@ -433,7 +449,9 @@ export function subscribeCloudLearnerProfile(
     (snap) => {
       if (!snap.exists() || snap.metadata.hasPendingWrites) return;
       const data = snap.data();
-      if (data.identityKey !== expectedKey) return;
+      const sameEmail =
+        typeof data.email === 'string' && normalizeEmail(data.email) === expectedEmail;
+      if (data.identityKey !== expectedKey && !sameEmail) return;
 
       onProfileUpdate({
         xp: Number(data.xp || 0),
@@ -460,6 +478,7 @@ export function subscribeCloudLearnerProfile(
     },
     (err) => {
       console.warn('Real-time cloud listener paused:', err);
+      onError?.(err);
     }
   );
 }

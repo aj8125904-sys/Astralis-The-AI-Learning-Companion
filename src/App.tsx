@@ -49,6 +49,7 @@ import {
   auth,
   formatFirebaseAuthError,
   onAuthStateChanged,
+  refreshFirebaseAuthToken,
   signInWithGooglePopup,
   signOutGoogle,
   subscribeCloudLearnerProfile,
@@ -83,6 +84,7 @@ function AppShell() {
   const [freshResetToast, setFreshResetToast] = useState<string | null>(null);
   const [signedOutNotice, setSignedOutNotice] = useState<string | null>(null);
   const [cloudSynced, setCloudSynced] = useState(false);
+  const [cloudReconnectNonce, setCloudReconnectNonce] = useState(0);
   const [injectedTutorPrompt, setInjectedTutorPrompt] = useState<string | null>(null);
   // Lifted Guided AI Tutor session state so switching to 3D Lab or Learn mid-trace preserves turn/hint state
   const [tutorMode, setTutorMode] = useState<'holistic' | 'guided'>('holistic');
@@ -94,6 +96,7 @@ function AppShell() {
   const cloudSaveTimerRef = useRef<number | null>(null);
   const resetToastTimerRef = useRef<number | null>(null);
   const lastHandledGoogleUidRef = useRef<string | null>(null);
+  const cloudListenerPausedRef = useRef(false);
   const cloudSyncedRef = useRef(false);
   cloudSyncedRef.current = cloudSynced;
   // Guarantees Google Sign-In from Auth Gate opens the 3D landing showcase even when onAuthStateChanged fires first
@@ -359,19 +362,81 @@ function AppShell() {
     []
   );
 
-  // Real-time Firestore listener when signed in with Google
+  // Real-time Firestore listener when signed in with Google (with automatic self-healing reconnect)
   useEffect(() => {
     if (!identity || identity.authMode !== 'google' || !identity.uid || !cloudSynced) return;
-    const unsubscribe = subscribeCloudLearnerProfile(identity.uid, identity, (remotePatch) => {
-      setProgress((prev) => {
-        if (!prev) return prev;
-        const merged = mergeProgressSnapshots(prev, remotePatch);
-        saveLearnerProgressLocal(identity, merged, window.localStorage);
-        return merged;
+    cloudListenerPausedRef.current = false;
+    let reconnectTimer: number | null = null;
+
+    const unsubscribe = subscribeCloudLearnerProfile(
+      identity.uid,
+      identity,
+      (remotePatch) => {
+        cloudListenerPausedRef.current = false;
+        setProgress((prev) => {
+          if (!prev) return prev;
+          const merged = mergeProgressSnapshots(prev, remotePatch);
+          saveLearnerProgressLocal(identity, merged, window.localStorage);
+          return merged;
+        });
+      },
+      () => {
+        cloudListenerPausedRef.current = true;
+        if (navigator.onLine && !reconnectTimer) {
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            void refreshFirebaseAuthToken(true).finally(() => {
+              setCloudReconnectNonce((n) => n + 1);
+            });
+          }, 6000);
+        }
+      }
+    );
+
+    return () => {
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      unsubscribe();
+    };
+  }, [identity, cloudSynced, cloudReconnectNonce]);
+
+  // Lifetime Auth Keep-Alive: silently refreshes Firebase Auth token & heals Firestore sync
+  // after multi-hour idle, device sleep, or offline->online transitions.
+  useEffect(() => {
+    if (!identity || identity.authMode !== 'google' || !identity.uid) return;
+
+    const healConnection = (forceTokenRefresh: boolean) => {
+      if (auth.currentUser?.uid !== identity.uid) return;
+      void refreshFirebaseAuthToken(forceTokenRefresh).then((token) => {
+        if (token && cloudListenerPausedRef.current) {
+          setCloudReconnectNonce((n) => n + 1);
+        }
       });
-    });
-    return unsubscribe;
-  }, [identity, cloudSynced]);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        healConnection(false);
+      }
+    };
+    const onOnline = () => {
+      healConnection(true);
+    };
+
+    // Proactively refresh before Firebase's 60-minute ID token boundary during continuous study
+    const keepAliveInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        healConnection(true);
+      }
+    }, 45 * 60 * 1000);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.clearInterval(keepAliveInterval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [identity]);
 
   // Real-time cross-tab sync when the same learner profile is open in multiple browser tabs
   useEffect(() => {

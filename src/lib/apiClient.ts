@@ -61,20 +61,42 @@ export async function postJsonWithRetry<T extends Record<string, unknown>>(
   const retryDelayMs = options.retryDelayMs ?? 900;
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      signal: options.signal,
-      body: JSON.stringify(payload),
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        signal: options.signal,
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      if (attempt < maxRetries) {
+        await waitMs(retryDelayMs, options.signal);
+        continue;
+      }
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        isHtmlFallback: false,
+        errorMessage: 'Network connection interrupted. Check your internet and tap Retry.',
+      };
+    }
 
     const rawText = await res.text();
     const { parsed, isHtml } = parseJsonBodySafely<T>(rawText);
 
-    const isTransientGateway = isHtml || res.status === 502 || res.status === 503 || res.status === 504;
+    const serverMarkedNonRetryable =
+      parsed !== null && (parsed as { retryable?: unknown }).retryable === false;
+    const isTransientGateway =
+      !serverMarkedNonRetryable &&
+      (isHtml || res.status === 502 || res.status === 503 || res.status === 504);
     if (isTransientGateway && attempt < maxRetries) {
       await waitMs(retryDelayMs, options.signal);
       continue;

@@ -89,6 +89,7 @@ export function SimulationSection({
 
   const runCounterRef = useRef<number>(0);
   const lastCompletedRunIdRef = useRef<number>(-1);
+  const lastChimedStepKeyRef = useRef<string>('');
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -149,10 +150,12 @@ export function SimulationSection({
     return () => window.clearTimeout(timer);
   }, [isPlaying, stepIndex, steps.length, autoLoop, speedMultiplier]);
 
-  // Trigger sound chime & record completion XP/badge progress once per completed run
+  // Trigger sound chime on step transitions only & record completion XP/badge progress once per completed run
   useEffect(() => {
     if (!activeStep) return;
-    if (activeStep.stepIndex > 0) {
+    const chimeKey = `${runCounterRef.current}:${activeStep.stepIndex}:${arrayValues.join(',')}:${target}`;
+    if (activeStep.stepIndex > 0 && lastChimedStepKeyRef.current !== chimeKey) {
+      lastChimedStepKeyRef.current = chimeKey;
       playStepChime(activeStep.status, soundEnabled);
     }
     if (

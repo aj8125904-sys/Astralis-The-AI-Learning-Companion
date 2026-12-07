@@ -23,7 +23,7 @@ import {
 import { BADGE_EMBLEM_IMAGE, PRESET_SCHOLAR_AVATARS } from '../data/companions';
 import { postJsonWithRetry } from '../lib/apiClient';
 import { formatFirebaseAuthError } from '../lib/cloudSync';
-import type { GoogleEmailOwnershipProof } from '../lib/firebase';
+import { auth, type GoogleEmailOwnershipProof } from '../lib/firebase';
 import { CitadelCore3DCanvas } from './CitadelCore3DCanvas';
 import { compressImageFileToDataUrl, LearnerAvatar } from './LearnerAvatar';
 
@@ -255,6 +255,21 @@ export function LearnerProfileGate({
 
     setSubmitting(true);
     try {
+      // Refresh Google ID token right before registering so even multi-hour pauses on the gate never fail with an expired JWT
+      let freshGoogleIdToken = verifiedEmailState?.idToken;
+      if (
+        authMode === 'register' &&
+        verifiedEmailState &&
+        auth.currentUser &&
+        auth.currentUser.uid === verifiedEmailState.uid
+      ) {
+        try {
+          freshGoogleIdToken = await auth.currentUser.getIdToken(true);
+        } catch {
+          // Fallback to existing token if offline refresh fails
+        }
+      }
+
       const response = await postJsonWithRetry<{
         ok?: boolean;
         error?: string;
@@ -272,8 +287,8 @@ export function LearnerProfileGate({
           displayName: displayName.trim(),
           email: email.trim(),
           password,
-          ...(authMode === 'register' && verifiedEmailState
-            ? { googleIdToken: verifiedEmailState.idToken }
+          ...(authMode === 'register' && freshGoogleIdToken
+            ? { googleIdToken: freshGoogleIdToken }
             : {}),
         },
         { maxRetries: 1, retryDelayMs: 600 }

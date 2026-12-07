@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   Compass,
+  Copy,
   Eye,
   Languages,
   Loader2,
@@ -9,6 +11,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { DEFAULT_PRACTICE_ARRAY, DEFAULT_PRACTICE_TARGET } from '../lib/binarySearch';
 import {
@@ -55,6 +58,44 @@ interface AiTutorSectionProps {
   ) => void;
   onResetGuidedMessages: () => void;
   onResetHolisticMessages?: () => void;
+}
+
+/**
+ * Safely renders **bold** headers and `inline code` tokens inside tutor replies
+ * using pure React elements (zero HTML injection / dangerouslySetInnerHTML).
+ */
+function renderFormattedInline(line: string, keyPrefix: string): React.ReactNode[] {
+  const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((segment, i) => {
+    if (segment.startsWith('**') && segment.endsWith('**') && segment.length > 4) {
+      return (
+        <strong key={`${keyPrefix}-b-${i}`} className="font-semibold text-[#A8E27C]">
+          {segment.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (segment.startsWith('`') && segment.endsWith('`') && segment.length > 2) {
+      return (
+        <code
+          key={`${keyPrefix}-c-${i}`}
+          className="px-1.5 py-0.5 rounded bg-[#040D22] border border-[#2B4C8A] font-mono text-[12px] text-[#E9D89C]"
+        >
+          {segment.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={`${keyPrefix}-t-${i}`}>{segment}</React.Fragment>;
+  });
+}
+
+function renderFormattedTutorText(content: string): React.ReactNode {
+  const lines = content.split('\n');
+  return lines.map((line, idx) => (
+    <React.Fragment key={`ln-${idx}`}>
+      {renderFormattedInline(line, `ln-${idx}`)}
+      {idx < lines.length - 1 ? '\n' : null}
+    </React.Fragment>
+  ));
 }
 
 export function AiTutorSection({
@@ -113,18 +154,33 @@ export function AiTutorSection({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [lastFailedAttempt, setLastFailedAttempt] = useState<{
-    text: string;
-    mode: 'holistic' | 'guided';
+  const [pendingExchange, setPendingExchange] = useState<{
+    userMsg: SavedTutorMessage;
+    failed: boolean;
   } | null>(null);
+  const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const prevMsgCountRef = useRef(0);
 
   const visibleMessages = savedMessages.filter((m) => m.mode === mode);
+  const visiblePending =
+    pendingExchange && pendingExchange.userMsg.mode === mode ? pendingExchange : null;
   const guidedDone = guidedStatus !== 'active' || guidedTurn >= 3;
   const quickLaunchQuestions = getDomainQuickLaunchQuestions(selectedTopic);
+
+  const handleCopyCode = async (msgId: string, code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeId(msgId);
+      window.setTimeout(() => {
+        setCopiedCodeId((curr) => (curr === msgId ? null : curr));
+      }, 2000);
+    } catch {
+      // Clipboard API unavailable in restricted contexts
+    }
+  };
 
   const ensureServerGuidedRun = useCallback(async (): Promise<string | null> => {
     try {
@@ -161,11 +217,12 @@ export function AiTutorSection({
   }, [injectedPrompt, onClearInjectedPrompt, setMode]);
 
   useEffect(() => {
-    if (visibleMessages.length > prevMsgCountRef.current && chatContainerRef.current) {
+    const totalRendered = visibleMessages.length + (visiblePending ? 1 : 0);
+    if (totalRendered > prevMsgCountRef.current && chatContainerRef.current) {
       chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
     }
-    prevMsgCountRef.current = visibleMessages.length;
-  }, [visibleMessages.length, sending]);
+    prevMsgCountRef.current = totalRendered;
+  }, [visibleMessages.length, visiblePending, sending]);
 
   const sendMessage = async (
     overrideText?: string,
@@ -192,29 +249,25 @@ export function AiTutorSection({
 
     setValidationError(null);
     setApiError(null);
-    setLastFailedAttempt(null);
     if (!overrideText) setInput('');
 
-    let activeRunId = guidedRunId;
-    if (activeMode === 'guided' && !activeRunId) {
-      activeRunId = await ensureServerGuidedRun();
-    }
-
-    if (!isRetry) {
-      const userMsg: SavedTutorMessage = {
-        id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        mode: activeMode,
-        role: 'user',
-        topic: activeMode === 'guided' ? 'Binary Search' : selectedTopic,
-        content: text,
-        createdAt: new Date().toISOString(),
-      };
-      onAppendTutorMessage(userMsg);
-    }
+    // Keep outgoing user prompt in pendingExchange until the AI responds so failed requests never leave orphan bubbles in saved history/Firestore
+    const outgoingUserMsg: SavedTutorMessage =
+      isRetry && pendingExchange && pendingExchange.userMsg.mode === activeMode
+        ? pendingExchange.userMsg
+        : {
+            id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            mode: activeMode,
+            role: 'user',
+            topic: activeMode === 'guided' ? 'Binary Search' : selectedTopic,
+            content: text,
+            createdAt: new Date().toISOString(),
+          };
+    setPendingExchange({ userMsg: outgoingUserMsg, failed: false });
 
     setSending(true);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 30_000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 28_000);
 
     try {
       const historyPayload = savedMessages
@@ -231,6 +284,8 @@ export function AiTutorSection({
         detectedTopic?: string;
         followUpQuestions?: unknown[];
         error?: string;
+        errorKind?: string;
+        retryable?: boolean;
         runState?: {
           turnsUsed?: number;
           hintsUsed?: number;
@@ -241,14 +296,24 @@ export function AiTutorSection({
         '/api/tutor/chat',
         {
           mode: activeMode,
-          runId: activeMode === 'guided' ? activeRunId : undefined,
+          runId: activeMode === 'guided' ? guidedRunId || undefined : undefined,
+          clientRunState:
+            activeMode === 'guided'
+              ? {
+                  turnsUsed: guidedTurn,
+                  hintsUsed,
+                  clarificationUsed,
+                  status: guidedStatus,
+                }
+              : undefined,
           message: text,
           history: historyPayload,
           topic: activeMode === 'guided' ? 'Binary Search' : selectedTopic,
           learnerName,
           preferredLanguage,
         },
-        { signal: controller.signal, maxRetries: 1, retryDelayMs: 900 }
+        // Server handles model fallback + fast retries within its strict 20s budget; avoid client retry stacking
+        { signal: controller.signal, maxRetries: 0 }
       );
 
       const data = response.data || {};
@@ -295,12 +360,15 @@ export function AiTutorSection({
           : [],
         createdAt: new Date().toISOString(),
       };
+      // Commit user + assistant messages atomically only after a real reply arrives
+      setPendingExchange(null);
+      onAppendTutorMessage(outgoingUserMsg);
       onAppendTutorMessage(assistantMsg, assistantMsg.topic, text);
     } catch (err) {
       if (!overrideText) {
         setInput(text);
       }
-      setLastFailedAttempt({ text, mode: activeMode });
+      setPendingExchange({ userMsg: outgoingUserMsg, failed: true });
       const msg =
         err instanceof DOMException && err.name === 'AbortError'
           ? 'The AI Tutor took too long to respond. Click Retry to try again.'
@@ -381,6 +449,7 @@ export function AiTutorSection({
   const handleResetGuidedRun = async () => {
     updateGuidedSession(INITIAL_GUIDED_SESSION);
     setApiError(null);
+    setPendingExchange(null);
     setValidationError(null);
     setInput('');
     onResetGuidedMessages();
@@ -633,11 +702,12 @@ export function AiTutorSection({
                     Hinglish
                   </button>
                 </div>
-                {mode === 'holistic' && visibleMessages.length > 0 && onResetHolisticMessages && (
+                {mode === 'holistic' && (visibleMessages.length > 0 || visiblePending) && onResetHolisticMessages && (
                   <button
                     type="button"
                     onClick={() => {
                       setApiError(null);
+                      setPendingExchange(null);
                       setValidationError(null);
                       onResetHolisticMessages();
                     }}
@@ -657,7 +727,7 @@ export function AiTutorSection({
 
             {/* Message History Feed */}
             <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-5 space-y-5">
-              {visibleMessages.length === 0 ? (
+              {visibleMessages.length === 0 && !visiblePending ? (
                 <div className="h-full flex flex-col items-center justify-center text-center py-10 space-y-3">
                   <Sparkles className="w-8 h-8 text-[#A8E27C]" />
                   <h4 className="font-yuga-display text-3xl text-[#F3F1E2]">
@@ -672,80 +742,136 @@ export function AiTutorSection({
                   </p>
                 </div>
               ) : (
-                visibleMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
-                  >
+                <>
+                  {visibleMessages.map((msg) => (
                     <div
-                      className={`max-w-[92%] p-4 border ${
-                        msg.role === 'user'
-                          ? 'bg-[#1D4894] border-[#5BA4F5] text-[#F3F1E2]'
-                          : 'bg-[#071535] border-[#2B4C8A] text-[#F3F1E2]'
-                      }`}
+                      key={msg.id}
+                      className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-3 font-mono text-[11px] mb-2">
-                        <span className={msg.role === 'user' ? 'text-[#A8E27C]' : 'text-[#5BA4F5]'}>
-                          {msg.role === 'user' ? learnerName : `AI Tutor · ${msg.topic}`}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {msg.role === 'assistant' && typeof msg.xpAwarded === 'boolean' && (
-                            <span
-                              className={
-                                msg.xpAwarded ? 'text-[#A8E27C]' : 'text-[#8DA2CB]'
-                              }
-                            >
-                              {msg.xpAwarded ? '+25 XP' : 'Review (+0 XP)'}
-                            </span>
-                          )}
-                          {msg.verdict && (
-                            <span className="text-[#A8E27C] uppercase tracking-wider">
-                              {msg.verdict}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="text-sm leading-relaxed whitespace-pre-wrap">
-                        {msg.content}
-                      </div>
-
-                      {msg.codeSnippet && (
-                        <pre className="mt-3 p-3.5 bg-[#040D22] border border-[#2B4C8A] font-mono text-xs text-[#A8E27C] overflow-x-auto leading-relaxed">
-                          <code>{msg.codeSnippet}</code>
-                        </pre>
-                      )}
-
-                      {msg.nextStep && (
-                        <p className="mt-3 pt-2.5 border-t border-[#2B4C8A] text-xs font-mono text-[#A7B6D6]">
-                          Next step: <span className="text-[#F3F1E2]">{msg.nextStep}</span>
-                        </p>
-                      )}
-
-                      {/* Powerful Clickable Follow-Up Questions */}
-                      {msg.role === 'assistant' && msg.followUps && msg.followUps.length > 0 && (
-                        <div className="mt-4 pt-3 border-t border-[#2B4C8A] space-y-2">
-                          <p className="font-mono text-[11px] uppercase tracking-wider text-[#A8E27C]">
-                            Suggested Follow-Up Questions
-                          </p>
-                          <div className="flex flex-col gap-1.5">
-                            {msg.followUps.map((fq, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                disabled={sending}
-                                onClick={() => handleFollowUpClick(fq)}
-                                className="text-left px-3 py-2 bg-[#0B1F4B] hover:bg-[#1A3B7C] border border-[#2B4C8A] text-xs text-[#D7E2FA] hover:text-[#A8E27C] transition-colors cursor-pointer disabled:opacity-50"
+                      <div
+                        className={`max-w-[92%] p-4 border ${
+                          msg.role === 'user'
+                            ? 'bg-[#1D4894] border-[#5BA4F5] text-[#F3F1E2]'
+                            : 'bg-[#071535] border-[#2B4C8A] text-[#F3F1E2]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3 font-mono text-[11px] mb-2">
+                          <span className={msg.role === 'user' ? 'text-[#A8E27C]' : 'text-[#5BA4F5]'}>
+                            {msg.role === 'user' ? learnerName : `AI Tutor · ${msg.topic}`}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {msg.role === 'assistant' && typeof msg.xpAwarded === 'boolean' && (
+                              <span
+                                className={
+                                  msg.xpAwarded ? 'text-[#A8E27C]' : 'text-[#8DA2CB]'
+                                }
                               >
-                                &rarr; {fq}
-                              </button>
-                            ))}
+                                {msg.xpAwarded ? '+25 XP' : 'Review (+0 XP)'}
+                              </span>
+                            )}
+                            {msg.verdict && (
+                              <span className="text-[#A8E27C] uppercase tracking-wider">
+                                {msg.verdict}
+                              </span>
+                            )}
                           </div>
                         </div>
-                      )}
+
+                        <div className="text-sm leading-relaxed whitespace-pre-wrap">
+                          {msg.role === 'assistant'
+                            ? renderFormattedTutorText(msg.content)
+                            : msg.content}
+                        </div>
+
+                        {msg.codeSnippet && (
+                          <div className="mt-3 bg-[#040D22] border border-[#2B4C8A]">
+                            <div className="flex items-center justify-between px-3 py-1.5 border-b border-[#1D3566] font-mono text-[10px] uppercase tracking-wider text-[#8DA2CB]">
+                              <span>Code Reference</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyCode(msg.id, msg.codeSnippet!)}
+                                className="inline-flex items-center gap-1 text-[#A8E27C] hover:text-[#D9F99D] cursor-pointer"
+                              >
+                                {copiedCodeId === msg.id ? (
+                                  <>
+                                    <Check className="w-3 h-3" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <pre className="p-3.5 font-mono text-xs text-[#A8E27C] overflow-x-auto leading-relaxed">
+                              <code>{msg.codeSnippet}</code>
+                            </pre>
+                          </div>
+                        )}
+
+                        {msg.nextStep && (
+                          <p className="mt-3 pt-2.5 border-t border-[#2B4C8A] text-xs font-mono text-[#A7B6D6]">
+                            Next step: <span className="text-[#F3F1E2]">{msg.nextStep}</span>
+                          </p>
+                        )}
+
+                        {/* Powerful Clickable Follow-Up Questions */}
+                        {msg.role === 'assistant' && msg.followUps && msg.followUps.length > 0 && (
+                          <div className="mt-4 pt-3 border-t border-[#2B4C8A] space-y-2">
+                            <p className="font-mono text-[11px] uppercase tracking-wider text-[#A8E27C]">
+                              Suggested Follow-Up Questions
+                            </p>
+                            <div className="flex flex-col gap-1.5">
+                              {msg.followUps.map((fq, idx) => (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  disabled={sending}
+                                  onClick={() => handleFollowUpClick(fq)}
+                                  className="text-left px-3 py-2 bg-[#0B1F4B] hover:bg-[#1A3B7C] border border-[#2B4C8A] text-xs text-[#D7E2FA] hover:text-[#A8E27C] transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  &rarr; {fq}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))
+                  ))}
+
+                  {/* Transient outgoing user message (never saved into history/Firestore until AI replies) */}
+                  {visiblePending && (
+                    <div
+                      data-testid="tutor-pending-message"
+                      className="flex flex-col items-end"
+                    >
+                      <div
+                        className={`max-w-[92%] p-4 border ${
+                          visiblePending.failed
+                            ? 'bg-[#2C1838] border-[#F87171]/70 text-[#F3F1E2]'
+                            : 'bg-[#1D4894]/85 border-[#5BA4F5]/75 text-[#F3F1E2]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3 font-mono text-[11px] mb-2">
+                          <span className="text-[#A8E27C]">{learnerName}</span>
+                          <span
+                            className={
+                              visiblePending.failed ? 'text-[#FCA5A5] uppercase' : 'text-[#A7B6D6]'
+                            }
+                          >
+                            {visiblePending.failed ? 'Not delivered' : 'Sending...'}
+                          </span>
+                        </div>
+                        <div className="text-sm leading-relaxed whitespace-pre-wrap">
+                          {visiblePending.userMsg.content}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               {sending && (
@@ -758,21 +884,41 @@ export function AiTutorSection({
               {apiError && (
                 <div
                   role="alert"
+                  data-testid="tutor-api-error"
                   className="bg-[#3B1221] border border-[#F87171] px-4 py-3 text-xs text-[#FECACA] flex flex-wrap items-center justify-between gap-3"
                 >
-                  <span>{apiError}</span>
-                  {lastFailedAttempt && (
+                  <span className="leading-relaxed flex-1 min-w-[200px]">{apiError}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {pendingExchange && (
+                      <button
+                        type="button"
+                        disabled={sending}
+                        data-testid="tutor-retry-btn"
+                        onClick={() =>
+                          void sendMessage(
+                            pendingExchange.userMsg.content,
+                            pendingExchange.userMsg.mode,
+                            true
+                          )
+                        }
+                        className="px-3 py-1 rounded-lg bg-[#F87171] text-[#0B1F4B] font-mono text-[11px] font-semibold uppercase cursor-pointer hover:bg-[#FCA5A5]"
+                      >
+                        Retry
+                      </button>
+                    )}
                     <button
                       type="button"
-                      disabled={sending}
-                      onClick={() =>
-                        void sendMessage(lastFailedAttempt.text, lastFailedAttempt.mode, true)
-                      }
-                      className="px-3 py-1 rounded-lg bg-[#F87171] text-[#0B1F4B] font-mono text-[11px] font-semibold uppercase cursor-pointer hover:bg-[#FCA5A5] shrink-0"
+                      aria-label="Dismiss error and unsent message"
+                      data-testid="tutor-dismiss-error-btn"
+                      onClick={() => {
+                        setApiError(null);
+                        setPendingExchange(null);
+                      }}
+                      className="p-1 rounded-lg border border-[#F87171]/60 text-[#FECACA] hover:bg-[#5B1C32] cursor-pointer"
                     >
-                      Retry
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
