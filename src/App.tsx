@@ -96,12 +96,13 @@ function AppShell() {
   const cloudSaveTimerRef = useRef<number | null>(null);
   const resetToastTimerRef = useRef<number | null>(null);
   const lastHandledGoogleUidRef = useRef<string | null>(null);
+  const inFlightGoogleSyncRef = useRef<{ uid: string; promise: Promise<boolean> } | null>(null);
   const cloudListenerPausedRef = useRef(false);
   const cloudSyncedRef = useRef(false);
   cloudSyncedRef.current = cloudSynced;
   // Guarantees Google Sign-In from Auth Gate opens the 3D landing showcase even when onAuthStateChanged fires first
   const pendingGoogleSplashRef = useRef(false);
-  // Prevents onAuthStateChanged from hijacking the Create Account screen while the user is verifying email ownership via Google
+  // Prevents onAuthStateChanged from hijacking the Create Account screen or racing interactive Google Sign-In popups
   const suppressAutoGoogleSessionRef = useRef(false);
 
   const showTransientResetToast = useCallback((message: string) => {
@@ -224,6 +225,21 @@ function AppShell() {
         return true;
       }
 
+      // Deduplicate concurrent syncs for the exact same Google UID so onAuthStateChanged never races a parallel setDoc
+      if (
+        inFlightGoogleSyncRef.current &&
+        inFlightGoogleSyncRef.current.uid === user.uid &&
+        !options.carryLocalProgress
+      ) {
+        if (shouldShowSplash) {
+          pendingGoogleSplashRef.current = false;
+          if (!prefersReducedMotionNow()) {
+            setShowLaunchSplash(true);
+          }
+        }
+        return inFlightGoogleSyncRef.current.promise;
+      }
+
       lastHandledGoogleUidRef.current = user.uid;
       pendingGoogleSplashRef.current = false;
 
@@ -272,53 +288,62 @@ function AppShell() {
         setShowLaunchSplash(true);
       }
 
-      try {
-        const cloudData = await syncLoadCloudLearnerData(user.uid, hydratedIdentity);
-        const merged = cloudData
-          ? mergeProgressSnapshots(cleanLocal, {
-              ...cloudData,
-              photoURL: hydratedIdentity.photoURL || cloudData.photoURL,
-            })
-          : cleanLocal;
+      const syncPromise = (async () => {
+        try {
+          const cloudData = await syncLoadCloudLearnerData(user.uid, hydratedIdentity);
+          const merged = cloudData
+            ? mergeProgressSnapshots(cleanLocal, {
+                ...cloudData,
+                photoURL: hydratedIdentity.photoURL || cloudData.photoURL,
+              })
+            : cleanLocal;
 
-        setProgress(merged);
-        saveLearnerProgressLocal(hydratedIdentity, merged, window.localStorage);
+          setProgress(merged);
+          saveLearnerProgressLocal(hydratedIdentity, merged, window.localStorage);
 
-        // Immediately push merged local progress & any unsynced history events up to Firestore
-        const needsCloudPush =
-          !cloudData ||
-          Boolean(options.carryLocalProgress) ||
-          merged.xp > cloudData.xp ||
-          merged.completedLessons.length > cloudData.completedLessons.length ||
-          merged.flashcardsReviewed.length > cloudData.flashcardsReviewed.length ||
-          merged.totalStudySeconds > cloudData.totalStudySeconds;
+          // Immediately push merged local progress & any unsynced history events up to Firestore
+          const needsCloudPush =
+            !cloudData ||
+            Boolean(options.carryLocalProgress) ||
+            merged.xp > cloudData.xp ||
+            merged.completedLessons.length > cloudData.completedLessons.length ||
+            merged.flashcardsReviewed.length > cloudData.flashcardsReviewed.length ||
+            merged.totalStudySeconds > cloudData.totalStudySeconds;
 
-        if (needsCloudPush) {
-          await syncSaveCloudProfile(user.uid, merged);
-          const cloudHistoryIds = new Set((cloudData?.history || []).map((h) => h.id));
-          const unsyncedEvents = merged.history
-            .filter((ev) => !cloudHistoryIds.has(ev.id))
-            .slice(0, 15);
-          await Promise.all(
-            unsyncedEvents.map((ev) => syncAddCloudHistoryEvent(user.uid, ev).catch(() => {}))
-          );
+          if (needsCloudPush) {
+            await syncSaveCloudProfile(user.uid, merged);
+            const cloudHistoryIds = new Set((cloudData?.history || []).map((h) => h.id));
+            const unsyncedEvents = merged.history
+              .filter((ev) => !cloudHistoryIds.has(ev.id))
+              .slice(0, 15);
+            await Promise.all(
+              unsyncedEvents.map((ev) => syncAddCloudHistoryEvent(user.uid, ev).catch(() => {}))
+            );
+          }
+
+          setCloudSynced(true);
+          setCloudSyncError(null);
+          if (options.showSuccessToast) {
+            showTransientResetToast(
+              `Google Cloud Sync active for ${hydratedIdentity.email} — progress is backed up live.`
+            );
+          }
+          return true;
+        } catch (err) {
+          const friendly = formatFirebaseAuthError(err);
+          console.warn('Cloud profile sync fell back to isolated local vault:', err);
+          setCloudSynced(false);
+          setCloudSyncError(friendly);
+          return false;
+        } finally {
+          if (inFlightGoogleSyncRef.current?.uid === user.uid) {
+            inFlightGoogleSyncRef.current = null;
+          }
         }
+      })();
 
-        setCloudSynced(true);
-        setCloudSyncError(null);
-        if (options.showSuccessToast) {
-          showTransientResetToast(
-            `Google Cloud Sync active for ${hydratedIdentity.email} — progress is backed up live.`
-          );
-        }
-        return true;
-      } catch (err) {
-        const friendly = formatFirebaseAuthError(err);
-        console.warn('Cloud profile sync fell back to isolated local vault:', err);
-        setCloudSynced(false);
-        setCloudSyncError(friendly);
-        return false;
-      }
+      inFlightGoogleSyncRef.current = { uid: user.uid, promise: syncPromise };
+      return syncPromise;
     },
     [showTransientResetToast]
   );
@@ -689,7 +714,7 @@ function AppShell() {
 
   // Google Sign-In from Auth Gate (plays 3D launch showcase and enters Dashboard)
   const handleGoogleSignInFromGate = async () => {
-    suppressAutoGoogleSessionRef.current = false;
+    suppressAutoGoogleSessionRef.current = true;
     setAuthError(null);
     setCloudSyncError(null);
     setSignedOutNotice(null);
@@ -703,12 +728,14 @@ function AppShell() {
       pendingGoogleSplashRef.current = false;
       setAuthError(formatFirebaseAuthError(err));
     } finally {
+      suppressAutoGoogleSessionRef.current = false;
       setGoogleLoading(false);
     }
   };
 
   // Connect or retry Google Cloud Sync from inside Dashboard (preserves current session progress, zero splash replay, always surfaces errors visibly)
   const handleConnectGoogleSyncFromDashboard = async () => {
+    suppressAutoGoogleSessionRef.current = true;
     setCloudSyncError(null);
     setGoogleLoading(true);
     pendingGoogleSplashRef.current = false;
@@ -728,6 +755,7 @@ function AppShell() {
       const friendly = formatFirebaseAuthError(err);
       setCloudSyncError(friendly);
     } finally {
+      suppressAutoGoogleSessionRef.current = false;
       setGoogleLoading(false);
     }
   };

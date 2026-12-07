@@ -278,8 +278,8 @@ function createAiClient() {
   });
 }
 
-const GEMINI_ATTEMPT_TIMEOUT_MS = 11_000;
-const TOTAL_AI_BUDGET_MS = 20_000;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 14_000;
+const TOTAL_AI_BUDGET_MS = 26_000;
 const AI_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h TTL for genuine Gemini responses
 const AI_CACHE_STORE_PATH = path.resolve(AUTH_DATA_DIR, 'ai-response-cache.json');
 const aiCircuitBreaker = new ModelCircuitBreaker();
@@ -334,7 +334,7 @@ async function generateJsonWithModel(
   const isGemini4 = model.startsWith('gemini-4-');
   const isFlashLite = model === 'gemini-3.1-flash-lite';
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(2_500, timeoutMs));
+  const timer = setTimeout(() => controller.abort(), Math.max(3_000, timeoutMs));
   try {
     return await ai.models.generateContent({
       model,
@@ -374,10 +374,10 @@ async function generateJsonWithFallback(
   let dailyQuotaCount = 0;
 
   for (const model of candidates) {
-    const maxAttempts = model === MODEL_NAME ? 2 : 1;
+    const maxAttempts = model === MODEL_NAME ? 3 : 1;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const remainingMs = deadlineMs - Date.now();
-      if (remainingMs < 3_500) {
+      if (remainingMs < 4_000) {
         break;
       }
       const attemptTimeoutMs = Math.min(GEMINI_ATTEMPT_TIMEOUT_MS, remainingMs);
@@ -418,9 +418,10 @@ async function generateJsonWithFallback(
         if (
           (classified.kind === 'overloaded' || classified.kind === 'rate_limit') &&
           attempt < maxAttempts &&
-          deadlineMs - Date.now() > 5_000
+          deadlineMs - Date.now() > 5_500
         ) {
-          await sleepMs(450);
+          const backoffMs = attempt === 1 ? 550 : 1200;
+          await sleepMs(backoffMs);
           continue;
         }
         if (classified.cooldownMs > 0) {

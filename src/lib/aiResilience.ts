@@ -99,7 +99,7 @@ export function classifyGeminiError(err: unknown): ClassifiedAiError {
       kind: 'overloaded',
       httpStatus: 503,
       retryable: true,
-      cooldownMs: 12 * 1000,
+      cooldownMs: 5 * 1000,
       userMessage:
         'Gemini AI servers are experiencing a brief high-demand spike. Please click Retry in a few seconds.',
     };

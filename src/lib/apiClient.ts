@@ -55,12 +55,21 @@ function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
 export async function postJsonWithRetry<T extends Record<string, unknown>>(
   url: string,
   payload: unknown,
-  options: { signal?: AbortSignal; maxRetries?: number; retryDelayMs?: number } = {}
+  options: {
+    signal?: AbortSignal;
+    maxRetries?: number;
+    retryDelayMs?: number;
+    maxGatewayWakeRetries?: number;
+  } = {}
 ): Promise<SafeJsonResult<T>> {
   const maxRetries = options.maxRetries ?? 1;
   const retryDelayMs = options.retryDelayMs ?? 900;
+  // Always permit 1 automatic retry when the hosting proxy returns an HTML cold-start/wake-up page
+  // or drops a connection mid-restart, without double-retrying structured JSON 503/504 responses.
+  const maxGatewayWakeRetries = options.maxGatewayWakeRetries ?? Math.max(1, maxRetries);
+  let gatewayWakeAttempts = 0;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+  for (let attempt = 0; attempt <= Math.max(maxRetries, maxGatewayWakeRetries); attempt += 1) {
     let res: Response;
     try {
       res = await fetch(url, {
@@ -76,8 +85,9 @@ export async function postJsonWithRetry<T extends Record<string, unknown>>(
       if (err instanceof DOMException && err.name === 'AbortError') {
         throw err;
       }
-      if (attempt < maxRetries) {
-        await waitMs(retryDelayMs, options.signal);
+      if (gatewayWakeAttempts < maxGatewayWakeRetries) {
+        gatewayWakeAttempts += 1;
+        await waitMs(Math.max(retryDelayMs, 1100), options.signal);
         continue;
       }
       return {
@@ -92,11 +102,17 @@ export async function postJsonWithRetry<T extends Record<string, unknown>>(
     const rawText = await res.text();
     const { parsed, isHtml } = parseJsonBodySafely<T>(rawText);
 
+    if (isHtml && gatewayWakeAttempts < maxGatewayWakeRetries) {
+      gatewayWakeAttempts += 1;
+      await waitMs(Math.max(retryDelayMs, 1200), options.signal);
+      continue;
+    }
+
     const serverMarkedNonRetryable =
       parsed !== null && (parsed as { retryable?: unknown }).retryable === false;
     const isTransientGateway =
       !serverMarkedNonRetryable &&
-      (isHtml || res.status === 502 || res.status === 503 || res.status === 504);
+      (res.status === 502 || res.status === 503 || res.status === 504);
     if (isTransientGateway && attempt < maxRetries) {
       await waitMs(retryDelayMs, options.signal);
       continue;

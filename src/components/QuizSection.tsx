@@ -206,7 +206,7 @@ export function QuizSection({ completedLessons, onQuizCompleted }: QuizSectionPr
     setGenSuccessNote(null);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 28_000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 34_000);
 
     try {
       const response = await postJsonWithRetry<{

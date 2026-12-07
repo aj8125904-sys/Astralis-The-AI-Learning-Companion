@@ -103,3 +103,55 @@ test('TtlLruCache expires stale entries, evicts LRU keys, and round-trips snapsh
 test('normalizeCacheKeyPart trims, lowercases, and collapses whitespace', () => {
   assert.equal(normalizeCacheKeyPart('  Binary   Search\n\tDry Run  '), 'binary search dry run');
 });
+
+test('postJsonWithRetry auto-retries once on HTML proxy wake-up even when maxRetries is 0, but does not stack retries on structured JSON 503', async () => {
+  const { postJsonWithRetry } = await import('./apiClient.ts');
+  const origFetch = globalThis.fetch;
+  try {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response('<!doctype html><html><body>Starting...</body></html>', {
+          status: 503,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      }
+      return new Response(JSON.stringify({ reply: 'Recovered cleanly' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const recovered = await postJsonWithRetry<{ reply?: string }>(
+      '/api/tutor/chat',
+      { message: 'test' },
+      { maxRetries: 0, retryDelayMs: 10 }
+    );
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.data?.reply, 'Recovered cleanly');
+    assert.equal(calls, 2);
+
+    // Structured JSON 503 from our own server must NOT double-retry when maxRetries is 0
+    calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ error: 'High demand spike', retryable: true }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const jsonErr = await postJsonWithRetry<{ error?: string }>(
+      '/api/tutor/chat',
+      { message: 'test' },
+      { maxRetries: 0, retryDelayMs: 10 }
+    );
+    assert.equal(jsonErr.ok, false);
+    assert.equal(jsonErr.status, 503);
+    assert.equal(jsonErr.errorMessage, 'High demand spike');
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
