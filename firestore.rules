@@ -1,0 +1,246 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 120));
+    }
+
+    // Pillar 2: Validation Blueprints (called on BOTH create and update)
+    function isValidLearnerProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'identityKey',
+          'xp',
+          'streakDays',
+          'totalStudySeconds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'identityKey',
+          'xp',
+          'streakDays',
+          'lastStudyDate',
+          'totalStudySeconds',
+          'completedLessons',
+          'earnedBadges',
+          'topicMastery',
+          'flashcardsReviewed',
+          'simulationsRun',
+          'quizzesCompleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.identityKey is string
+        && data.identityKey.size() >= 3
+        && data.identityKey.size() <= 260
+        && data.xp is number
+        && data.xp >= 0
+        && data.xp <= 1000000
+        && data.streakDays is number
+        && data.streakDays >= 0
+        && data.streakDays <= 3650
+        && data.totalStudySeconds is number
+        && data.totalStudySeconds >= 0
+        && data.totalStudySeconds <= 100000000
+        && (!('lastStudyDate' in data) || (data.lastStudyDate is string && data.lastStudyDate.size() <= 20))
+        && (!('completedLessons' in data) || isBoundedStringList(data.completedLessons, 40))
+        && (!('earnedBadges' in data) || isBoundedStringList(data.earnedBadges, 20))
+        && (!('flashcardsReviewed' in data) || isBoundedStringList(data.flashcardsReviewed, 30))
+        && (!('topicMastery' in data) || (data.topicMastery is map && data.topicMastery.keys().size() <= 12))
+        && (!('simulationsRun' in data) || (data.simulationsRun is number && data.simulationsRun >= 0 && data.simulationsRun <= 100000))
+        && (!('quizzesCompleted' in data) || (data.quizzesCompleted is number && data.quizzesCompleted >= 0 && data.quizzesCompleted <= 100000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLearningEvent(data, userId) {
+      return data.keys().hasAll(['uid', 'type', 'topic', 'title', 'xpEarned', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'type', 'topic', 'title', 'detail', 'xpEarned', 'createdAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.type is string
+        && data.type in ['quiz', 'tutor', 'simulation', 'flashcard', 'badge']
+        && data.topic is string
+        && data.topic.size() >= 1
+        && data.topic.size() <= 80
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && (!('detail' in data) || (data.detail is string && data.detail.size() <= 400))
+        && data.xpEarned is number
+        && data.xpEarned >= 0
+        && data.xpEarned <= 10000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTutorMessage(data, userId) {
+      return data.keys().hasAll(['uid', 'mode', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'mode', 'role', 'topic', 'content', 'followUps', 'createdAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.mode is string
+        && data.mode in ['guided', 'holistic']
+        && data.role is string
+        && data.role in ['user', 'assistant']
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 80))
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 4000
+        && (!('followUps' in data) || isBoundedStringList(data.followUps, 6))
+        && data.createdAt is timestamp;
+    }
+
+    // Master Gate helper for subcollections
+    function parentProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    // Pillar 6: PII Isolation — strict owner-only access on /users/{userId}
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidLearnerProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidLearnerProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update learning progress and profile fields
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'email',
+            'identityKey',
+            'xp',
+            'streakDays',
+            'lastStudyDate',
+            'totalStudySeconds',
+            'completedLessons',
+            'earnedBadges',
+            'topicMastery',
+            'flashcardsReviewed',
+            'simulationsRun',
+            'quizzesCompleted',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection: Learning History Events
+      match /history/{eventId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && existing().uid == request.auth.uid
+          && parentProfileExists(userId);
+
+        allow list: if isOwner(userId)
+          && existing().uid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && isValidLearningEvent(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentProfileExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(eventId)
+          && existing().uid == request.auth.uid
+          && parentProfileExists(userId);
+      }
+
+      // Subcollection: AI Tutor Messages
+      match /tutorMessages/{messageId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && existing().uid == request.auth.uid
+          && parentProfileExists(userId);
+
+        allow list: if isOwner(userId)
+          && existing().uid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isValidTutorMessage(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentProfileExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && existing().uid == request.auth.uid
+          && parentProfileExists(userId);
+      }
+    }
+  }
+}

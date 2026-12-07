@@ -1,0 +1,6 @@
+{
+  "name": "ASTRALIS — The AI Learning Companion",
+  "description": "Cinematic 3D Binary Search simulation, Socratic & holistic AI programming tutor, interactive quizzes, progress dashboard, and gamified study streaks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

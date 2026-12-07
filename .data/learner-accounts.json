@@ -1,0 +1,23 @@
+{
+  "jury-dup-1796585820644@astralis.edu": {
+    "email": "jury-dup-1796585820644@astralis.edu",
+    "displayName": "Test Jury",
+    "salt": "f6e2f2b51ac45104f530297489816923",
+    "passwordHash": "b4300f5df9971448ca25460bec9e7e012883d7614972015a00faf4226580053c84a78c858fa6f9f45a196b0136b24e2a60b9d90d4c759ea6356998e9a9b75dad",
+    "createdAt": "2026-12-06T19:37:00.724Z"
+  },
+  "audit_1796607707004@astralis.edu": {
+    "email": "audit_1796607707004@astralis.edu",
+    "displayName": "Audit Scholar",
+    "salt": "8d47bd79825406e629ff0784af006774",
+    "passwordHash": "18ca323ad01bf5ce8f795796332e764a65d070bf092d8cdddd3bac7663865ec4125bf53e383b0ee6b6cec08c836618b137f71e0d054c1031b4d679ff2feba372",
+    "createdAt": "2026-12-07T01:41:49.706Z"
+  },
+  "audit_1796607799322@astralis.edu": {
+    "email": "audit_1796607799322@astralis.edu",
+    "displayName": "Audit Scholar",
+    "salt": "52e5e81f5b5f95887e8dd062a0deebf4",
+    "passwordHash": "1a2fe3e4dd7ea0b1c870f80b00888af9cdc2264d2c492e6015ff9f4692e32b0c228be9ac53d732a6ca7c2286c0353c063e765051131e7a35b06802544f500bba",
+    "createdAt": "2026-12-07T01:43:19.768Z"
+  }
+}

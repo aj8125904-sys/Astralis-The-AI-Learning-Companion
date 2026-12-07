@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "LearnerProfile": {
+      "title": "LearnerProfile",
+      "description": "Owner-isolated learner progress, identity key, mastery scores, study streak, earned badges, and time spent learning.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "identityKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260
+        },
+        "xp": {
+          "type": "number"
+        },
+        "streakDays": {
+          "type": "number"
+        },
+        "lastStudyDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "totalStudySeconds": {
+          "type": "number"
+        },
+        "completedLessons": {
+          "type": "array"
+        },
+        "earnedBadges": {
+          "type": "array"
+        },
+        "topicMastery": {
+          "type": "object"
+        },
+        "flashcardsReviewed": {
+          "type": "array"
+        },
+        "simulationsRun": {
+          "type": "number"
+        },
+        "quizzesCompleted": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "identityKey",
+        "xp",
+        "streakDays",
+        "totalStudySeconds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LearningEvent": {
+      "title": "LearningEvent",
+      "description": "Individual timestamped learning activity record scoped to a single authenticated learner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["quiz", "tutor", "simulation", "flashcard", "badge"]
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "xpEarned": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "type", "topic", "title", "xpEarned", "createdAt"]
+    },
+    "TutorMessage": {
+      "title": "TutorMessage",
+      "description": "Individual AI Tutor dialogue turn scoped to a single authenticated learner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["guided", "holistic"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "followUps": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "mode", "role", "content", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/LearnerProfile" },
+      "description": "Private owner-only learner profile containing progress, mastery, streaks, and badges."
+    },
+    "/users/{userId}/history/{eventId}": {
+      "schema": { "$ref": "#/entities/LearningEvent" },
+      "description": "Private owner-only subcollection of learning history events."
+    },
+    "/users/{userId}/tutorMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/TutorMessage" },
+      "description": "Private owner-only subcollection of AI Tutor messages."
+    }
+  }
+}
